@@ -40,7 +40,11 @@
           fillRatio: 0.94,
           cellAspect: 0.68,
           flipIntervalMs: 105,
-          flipShare: 0.06,
+          flipShare: 0.05,
+          fixedSize: null,
+          dpr: 0,
+          highRes: false,
+          customTexts: [],
         },
         options || {}
       );
@@ -81,7 +85,15 @@
       this.drawX = 0;
       this.drawY = 0;
       this.bits = new Uint8Array(0);
+      this.glyphs = new Uint16Array(0);
       this.maskReady = false;
+      this.customTexts = [];
+      this.customSig = '';
+      this.glyphMode = 'single';
+      this.tokens = [['0'], ['1']];
+      this.uniqueChars = ['0', '1'];
+      this.charIndex = new Map([['0', 0], ['1', 1]]);
+      this.configureGlyphSet(this.options.customTexts);
 
       // Media state
       this.mediaKind = '';
@@ -115,11 +127,13 @@
       this.onResize = this.onResize.bind(this);
       this.tick = this.tick.bind(this);
 
-      if (typeof ResizeObserver !== 'undefined') {
-        this.resizeObserver = new ResizeObserver(this.onResize);
-        this.resizeObserver.observe(this.canvas);
+      if (!this.options.fixedSize) {
+        if (typeof ResizeObserver !== 'undefined') {
+          this.resizeObserver = new ResizeObserver(this.onResize);
+          this.resizeObserver.observe(this.canvas);
+        }
+        window.addEventListener('resize', this.onResize);
       }
-      window.addEventListener('resize', this.onResize);
       this.clearSurface();
     }
 
@@ -134,10 +148,20 @@
 
     onResize() {
       if (this.destroyed) return;
-      const rect = this.canvas.getBoundingClientRect();
-      const w = Math.max(1, Math.round(rect.width));
-      const h = Math.max(1, Math.round(rect.height));
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      let w;
+      let h;
+      let dpr;
+
+      if (this.options.fixedSize) {
+        w = Math.max(2, Math.round(this.options.fixedSize.width));
+        h = Math.max(2, Math.round(this.options.fixedSize.height));
+        dpr = this.options.dpr || 1;
+      } else {
+        const rect = this.canvas.getBoundingClientRect();
+        w = Math.max(1, Math.round(rect.width));
+        h = Math.max(1, Math.round(rect.height));
+        dpr = this.options.dpr || Math.min(2, window.devicePixelRatio || 1);
+      }
 
       if (w === this.viewW && h === this.viewH && dpr === this.dpr && this.maskReady) {
         return;
@@ -175,37 +199,42 @@
         fitW = fitH * aspect;
       }
 
-      const targetBudget = this.options.compact ? 3400 : (this.viewW < 640 ? 3600 : 7600);
-      const minCellH = this.options.compact ? 7 : (this.viewW < 640 ? 7 : 9);
-      const maxCellH = this.options.compact ? 11 : 13;
+      const targetBudget = this.options.highRes
+        ? 16500
+        : this.options.compact
+          ? 5100
+          : (this.viewW < 640 ? 8500 : 11500);
+      const minCellH = this.options.highRes ? 8.5 : 6.5;
+      const maxCellH = this.options.highRes ? 11 : 9;
       const cAspect = this.options.cellAspect;
+      const dpr = this.dpr;
 
       let cellH = Math.sqrt((fitW * fitH) / (targetBudget * cAspect));
-      cellH = Math.max(minCellH, Math.min(maxCellH, Math.round(cellH)));
-      let cellW = Math.max(5, Math.round(cellH * cAspect));
+      cellH = Math.max(minCellH, Math.min(maxCellH, cellH));
+      let cellW = cellH * cAspect;
 
-      let cols = Math.max(20, Math.floor(fitW / cellW));
-      let rows = Math.max(14, Math.floor(fitH / cellH));
+      this.cellHpx = Math.max(6, Math.round(cellH * dpr));
+      this.cellWpx = Math.max(4, Math.round(Math.max(4, cellW) * dpr));
+      this.cellW = this.cellWpx / dpr;
+      this.cellH = this.cellHpx / dpr;
+
+      let cols = Math.max(24, Math.floor((fitW * dpr) / this.cellWpx));
+      let rows = Math.max(18, Math.floor((fitH * dpr) / this.cellHpx));
 
       // Hard safety caps for ultra-wide or super-tall clips
-      if (cols > 156) {
-        const s = cols / 156;
-        cols = 156;
-        rows = Math.max(12, Math.round(rows / s));
+      if (cols > 192) {
+        const s = cols / 192;
+        cols = 192;
+        rows = Math.max(14, Math.round(rows / s));
       }
-      if (rows > 112) {
-        const s = rows / 112;
-        rows = 112;
-        cols = Math.max(16, Math.round(cols / s));
+      if (rows > 140) {
+        const s = rows / 140;
+        rows = 140;
+        cols = Math.max(18, Math.round(cols / s));
       }
 
-      const dpr = this.dpr;
-      this.cellW = cellW;
-      this.cellH = cellH;
-      this.cellWpx = Math.max(4, Math.round(cellW * dpr));
-      this.cellHpx = Math.max(6, Math.round(cellH * dpr));
-      cols = Math.max(12, Math.min(cols, Math.floor((availW * dpr) / this.cellWpx)));
-      rows = Math.max(10, Math.min(rows, Math.floor((availH * dpr) / this.cellHpx)));
+      cols = Math.max(16, Math.min(cols, Math.floor((availW * dpr) / this.cellWpx)));
+      rows = Math.max(12, Math.min(rows, Math.floor((availH * dpr) / this.cellHpx)));
       this.cols = cols;
       this.rows = rows;
       this.gridW = cols * this.cellWpx;
@@ -223,39 +252,133 @@
       this.digitCanvas.width = this.gridW;
       this.digitCanvas.height = this.gridH;
 
-      this.glowTightCanvas.width = Math.max(16, cols * 2);
-      this.glowTightCanvas.height = Math.max(16, rows * 2);
+      this.glowTightCanvas.width = Math.max(24, Math.min(480, Math.round(cols * 1.4)));
+      this.glowTightCanvas.height = Math.max(24, Math.min(360, Math.round(rows * 1.4)));
 
-      this.glowWideCanvas.width = Math.max(8, Math.round(cols * 0.95));
-      this.glowWideCanvas.height = Math.max(8, Math.round(rows * 0.95));
+      this.glowWideCanvas.width = Math.max(16, Math.round(cols * 0.55));
+      this.glowWideCanvas.height = Math.max(16, Math.round(rows * 0.55));
 
       this.buildAtlas();
       this.initMask();
     }
 
+    configureGlyphSet(list) {
+      const cleaned = Array.isArray(list)
+        ? list
+            .map((s) => Array.from(String(s || '').trim()).slice(0, 40).join(''))
+            .filter((s) => s.length > 0)
+            .slice(0, 2)
+        : [];
+      const sig = cleaned.join('\u0000');
+      if (sig === this.customSig) return false;
+      this.customSig = sig;
+      this.customTexts = cleaned;
+
+      if (!cleaned.length) {
+        this.glyphMode = 'single';
+        this.tokens = [['0'], ['1']];
+      } else if (cleaned.every((s) => Array.from(s).length === 1)) {
+        this.glyphMode = 'single';
+        this.tokens = cleaned.map((s) => Array.from(s));
+      } else {
+        this.glyphMode = 'phrase';
+        this.tokens = cleaned.map((s) => {
+          const chars = Array.from(s);
+          // Single trailing space separates consecutive repeats cleanly while preserving exact text
+          if (chars[chars.length - 1] !== ' ') chars.push(' ');
+          return chars;
+        });
+      }
+
+      const unique = [];
+      const index = new Map();
+      for (let t = 0; t < this.tokens.length; t++) {
+        const arr = this.tokens[t];
+        for (let c = 0; c < arr.length; c++) {
+          const ch = arr[c];
+          if (!index.has(ch)) {
+            index.set(ch, unique.length);
+            unique.push(ch);
+          }
+        }
+      }
+      if (!unique.length) {
+        unique.push('0', '1');
+        index.set('0', 0);
+        index.set('1', 1);
+      }
+      this.uniqueChars = unique;
+      this.charIndex = index;
+      return true;
+    }
+
+    setCustomTexts(list) {
+      if (!this.configureGlyphSet(list)) return;
+      if (this.maskReady) {
+        this.buildAtlas();
+        this.initMask();
+        const src = this.getCurrentSource();
+        if (src) this.renderSource(src);
+      }
+    }
+
     buildAtlas() {
       const cw = this.cellWpx;
       const ch = this.cellHpx;
-      this.atlasCanvas.width = cw * 2;
+      const chars = this.uniqueChars;
+      this.atlasCanvas.width = Math.max(cw, cw * chars.length);
       this.atlasCanvas.height = ch;
 
       const pen = this.atlasCtx;
       pen.clearRect(0, 0, this.atlasCanvas.width, ch);
-      const fontSize = Math.max(7, Math.round(ch * 0.92));
+      const fontSize = Math.max(6, Math.round(ch * 0.94));
       pen.font = `600 ${fontSize}px ${MONO_STACK}`;
       pen.textAlign = 'center';
       pen.textBaseline = 'middle';
       pen.fillStyle = '#ffffff';
 
-      // Tiny vertical nudge balances optical center of monospace digits 0 and 1
+      // Tiny vertical nudge balances optical center of monospace glyphs
       const midY = ch / 2 + Math.round(0.4 * this.dpr);
-      pen.fillText('0', cw * 0.5, midY);
-      pen.fillText('1', cw * 1.5, midY);
+      for (let i = 0; i < chars.length; i++) {
+        const glyph = chars[i];
+        if (glyph !== ' ') {
+          pen.fillText(glyph, cw * i + cw * 0.5, midY);
+        }
+      }
+    }
+
+    drawPhraseRow(y, mCtx, cw, ch) {
+      const cols = this.cols;
+      const tokens = this.tokens;
+      const charIndex = this.charIndex;
+      const maxLen = tokens.reduce((m, t) => Math.max(m, t.length), 1);
+
+      let x = -Math.floor(Math.random() * maxLen);
+      let lastToken = -1;
+      while (x < cols) {
+        let tIdx = 0;
+        if (tokens.length > 1) {
+          // Scattered random mix of both phrases without excessive back-to-back repeats
+          tIdx = Math.floor(Math.random() * tokens.length);
+          if (tIdx === lastToken && Math.random() < 0.45) {
+            tIdx = (tIdx + 1) % tokens.length;
+          }
+          lastToken = tIdx;
+        }
+        const tok = tokens[tIdx];
+        for (let k = 0; k < tok.length; k++, x++) {
+          if (x < 0 || x >= cols) continue;
+          const gIdx = charIndex.get(tok[k]) || 0;
+          this.glyphs[y * cols + x] = gIdx;
+          mCtx.drawImage(this.atlasCanvas, gIdx * cw, 0, cw, ch, x * cw, y * ch, cw, ch);
+        }
+      }
     }
 
     initMask() {
       const total = this.cols * this.rows;
       this.bits = new Uint8Array(total);
+      this.glyphs = new Uint16Array(total);
       this.maskCanvas.width = this.gridW;
       this.maskCanvas.height = this.gridH;
       const mCtx = this.maskCtx;
@@ -264,38 +387,66 @@
       const cw = this.cellWpx;
       const ch = this.cellHpx;
 
-      let prev = Math.random() > 0.5 ? 1 : 0;
-      for (let y = 0; y < this.rows; y++) {
-        for (let x = 0; x < this.cols; x++) {
-          // Slight horizontal clustering creates natural binary sequences like 100011100
-          const bit = Math.random() < 0.38 ? prev : (Math.random() < 0.52 ? 1 : 0);
-          prev = bit;
-          const idx = y * this.cols + x;
-          this.bits[idx] = bit;
-          mCtx.drawImage(this.atlasCanvas, bit * cw, 0, cw, ch, x * cw, y * ch, cw, ch);
+      if (this.glyphMode === 'phrase') {
+        for (let y = 0; y < this.rows; y++) {
+          this.drawPhraseRow(y, mCtx, cw, ch);
+        }
+      } else {
+        const count = this.tokens.length;
+        let prev = Math.floor(Math.random() * count);
+        for (let y = 0; y < this.rows; y++) {
+          for (let x = 0; x < this.cols; x++) {
+            // Slight horizontal clustering creates natural binary sequences like 100011100
+            const pick = count === 1
+              ? 0
+              : (Math.random() < 0.38 ? prev : Math.floor(Math.random() * count));
+            prev = pick;
+            const gIdx = this.charIndex.get(this.tokens[pick][0]) || 0;
+            const idx = y * this.cols + x;
+            this.bits[idx] = pick;
+            this.glyphs[idx] = gIdx;
+            mCtx.drawImage(this.atlasCanvas, gIdx * cw, 0, cw, ch, x * cw, y * ch, cw, ch);
+          }
         }
       }
       this.maskReady = true;
     }
 
     flipRandomBits() {
-      if (!this.maskReady || !this.bits.length) return;
-      const total = this.bits.length;
-      const flips = Math.max(8, Math.round(total * this.options.flipShare));
+      if (!this.maskReady || !this.glyphs.length) return;
       const cw = this.cellWpx;
       const ch = this.cellHpx;
       const mCtx = this.maskCtx;
 
+      if (this.glyphMode === 'phrase') {
+        if (this.tokens.length < 2) return;
+        // Re-scatter 2 random rows with fresh complete phrases so text stays crisp and readable
+        const rowsToShift = Math.max(1, Math.min(3, Math.round(this.rows * 0.03)));
+        for (let r = 0; r < rowsToShift; r++) {
+          const y = Math.floor(Math.random() * this.rows);
+          mCtx.clearRect(0, y * ch, this.gridW, ch);
+          this.drawPhraseRow(y, mCtx, cw, ch);
+        }
+        return;
+      }
+
+      if (this.tokens.length < 2) return;
+      const total = this.bits.length;
+      const flips = Math.max(8, Math.round(total * this.options.flipShare));
+      const count = this.tokens.length;
+
       for (let i = 0; i < flips; i++) {
         const idx = Math.floor(Math.random() * total);
-        const nextBit = this.bits[idx] ^ 1;
-        this.bits[idx] = nextBit;
+        const nextTok = (this.bits[idx] + 1) % count;
+        this.bits[idx] = nextTok;
+        const gIdx = this.charIndex.get(this.tokens[nextTok][0]) || 0;
+        this.glyphs[idx] = gIdx;
         const x = idx % this.cols;
         const y = (idx - x) / this.cols;
         const px = x * cw;
         const py = y * ch;
         mCtx.clearRect(px, py, cw, ch);
-        mCtx.drawImage(this.atlasCanvas, nextBit * cw, 0, cw, ch, px, py, cw, ch);
+        mCtx.drawImage(this.atlasCanvas, gIdx * cw, 0, cw, ch, px, py, cw, ch);
       }
     }
 
@@ -458,7 +609,8 @@
       this.lastTick = now;
 
       let bitsChanged = false;
-      if (now - this.lastFlip >= this.options.flipIntervalMs) {
+      const interval = this.glyphMode === 'phrase' ? 520 : this.options.flipIntervalMs;
+      if (now - this.lastFlip >= interval) {
         this.lastFlip = now;
         this.flipRandomBits();
         bitsChanged = true;
@@ -530,6 +682,14 @@
       this.maskReady = false;
     }
 
+    // Prepare grid and mask for an external frame source (used by MP4 exporter)
+    prepareManual(mediaW, mediaH) {
+      this.mediaW = Math.max(1, mediaW);
+      this.mediaH = Math.max(1, mediaH);
+      this.onResize();
+      this.rebuildGrid();
+    }
+
     async loadFromFile(file) {
       const url = URL.createObjectURL(file);
       const kind = guessKind(file.name, file.type);
@@ -590,7 +750,7 @@
 
       // 2. Universal pure-JS GIF decoder fallback (Safari, older Firefox, WebViews)
       if (opts.kind === 'gif' && root.BitloopGifDecoder) {
-        const decoded = root.BitloopGifDecoder.decode(buf, { maxSide: 220 });
+        const decoded = root.BitloopGifDecoder.decode(buf, { maxSide: 360 });
         if (this.destroyed || token !== this.loadToken) return null;
         this.frames = decoded.frames;
         this.mediaW = decoded.width;
@@ -636,7 +796,7 @@
           height = img.displayHeight || img.codedHeight;
         }
 
-        const scale = Math.min(1, 220 / Math.max(width, height));
+        const scale = Math.min(1, 360 / Math.max(width, height));
         const fw = Math.max(1, Math.round(width * scale));
         const fh = Math.max(1, Math.round(height * scale));
         const fc = document.createElement('canvas');
@@ -767,6 +927,18 @@
         height: this.mediaH,
         duration: this.duration,
         hasAudio: this.video ? this.hasAudioTrack() : false,
+      };
+    }
+
+    getExportSource() {
+      return {
+        kind: this.mediaKind,
+        width: this.mediaW,
+        height: this.mediaH,
+        duration: this.duration,
+        frames: this.frames,
+        staticImage: this.staticImage,
+        customTexts: this.customTexts.slice(),
       };
     }
 

@@ -10,38 +10,6 @@
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Montserrat:wght@400;500;600&display=swap" rel="stylesheet" />
   <script>
     (function () {
-      // Instant jump straight into pure-black player when opened via Telegram Mini App startapp link
-      try {
-        var qs = new URLSearchParams(window.location.search);
-        var start = qs.get('tgWebAppStartParam') || qs.get('startapp') || '';
-        if (!start && window.location.hash) {
-          var hs = new URLSearchParams(window.location.hash.replace(/^#/, ''));
-          start = hs.get('tgWebAppStartParam') || '';
-          if (!start) {
-            var waData = hs.get('tgWebAppData');
-            if (waData) {
-              start = new URLSearchParams(waData).get('start_param') || '';
-            }
-          }
-        }
-        var f = qs.get('f') || '';
-        if (!f && /^[a-z0-9]{4,24}_(mp4|m4v|mov|webm|ogv|gif|webp)$/i.test(start)) {
-          var idx = start.lastIndexOf('_');
-          f = start.slice(0, idx) + '.' + start.slice(idx + 1).toLowerCase();
-        }
-        if (f && /^[a-z0-9]{4,24}\.(mp4|m4v|mov|webm|ogv|gif|webp)$/i.test(f)) {
-          document.documentElement.style.background = '#000000';
-          var out = new URLSearchParams({ f: f });
-          if (qs.get('o')) out.set('o', qs.get('o'));
-          if (qs.get('r')) out.set('r', qs.get('r'));
-          if (qs.get('b')) out.set('b', qs.get('b'));
-          var p = window.location.pathname.replace(/\/index\.html$/i, '/');
-          if (!p.endsWith('/')) p += '/';
-          window.location.replace(p + 'v/?' + out.toString());
-          return;
-        }
-      } catch (_) {}
-
       try {
         var saved = localStorage.getItem('bitloop_theme');
         if (saved === 'light' || saved === 'dark') {
@@ -51,15 +19,17 @@
     })();
   </script>
   <script src="https://telegram.org/js/telegram-web-app.js" defer></script>
-  <link rel="stylesheet" href="style.css?v=2" />
-  <script defer src="js/gif-decoder.js?v=2"></script>
-  <script defer src="js/binary-renderer.js?v=2"></script>
-  <script defer src="client.js?v=2"></script>
+  <link rel="stylesheet" href="style.css?v=7" />
+  <script defer src="js/gif-decoder.js?v=7"></script>
+  <script defer src="js/binary-renderer.js?v=7"></script>
+  <script defer src="js/mp4-muxer.js?v=7"></script>
+  <script defer src="js/mp4-exporter.js?v=7"></script>
+  <script defer src="client.js?v=7"></script>
 </head>
 <body>
   <!-- Minimalist single-row monochrome topbar -->
   <header class="topbar" role="banner">
-    <a class="topbar-brand" href="./" aria-label="Bitloop">
+    <button type="button" class="topbar-brand" id="btn-home" aria-label="Bitloop">
       <span class="brand-mark" aria-hidden="true">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
           <rect x="4" y="6" width="7" height="12" rx="3.5" stroke="currentColor" stroke-width="1.5" />
@@ -68,22 +38,11 @@
         </svg>
       </span>
       <span class="brand-name">Bitloop</span>
-    </a>
+    </button>
 
     <div class="topbar-actions">
-      <button
-        type="button"
-        class="btn-ghost btn-icon-only"
-        id="btn-gh-settings"
-        hidden
-        title="Настройки GitHub и Telegram"
-        aria-label="Настройки GitHub и Telegram"
-      >
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <circle cx="7.5" cy="15.5" r="5.5" />
-          <path d="M21 2l-9.6 9.6" />
-          <path d="M15.5 7.5l3 3L22 7l-3-3" />
-        </svg>
+      <button type="button" class="btn-ghost btn-sm" id="btn-another" hidden>
+        Другой файл
       </button>
 
       <button
@@ -111,14 +70,22 @@
     </div>
   </header>
 
+  <input
+    id="file-input"
+    type="file"
+    accept=".mp4,.m4v,.mov,.webm,.ogv,.gif,.webp,video/mp4,video/webm,video/quicktime,video/ogg,image/gif,image/webp"
+    hidden
+  />
+
   <!-- Centered single-focus stage -->
   <main class="stage">
-    <section class="hero" aria-labelledby="hero-title">
+    <!-- Initial upload screen -->
+    <section class="hero" id="hero-view" aria-labelledby="hero-title">
       <h1 class="hero-title" id="hero-title">Видео и GIF в потоке цифр</h1>
-      <p class="hero-sub">Загрузите файл и получите ссылку с зацикленным цветным рендером</p>
+      <p class="hero-sub">Загрузите файл и скачайте результат в MP4</p>
 
       <div class="hero-action">
-        <button type="button" class="btn-primary btn-add" id="btn-open-upload">
+        <button type="button" class="btn-primary btn-add" id="btn-add">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <line x1="12" y1="5" x2="12" y2="19" />
             <line x1="5" y1="12" x2="19" y2="12" />
@@ -127,16 +94,55 @@
         </button>
       </div>
 
-      <p class="hero-meta" id="hero-meta">MP4 · WebM · MOV · GIF · WebP · до 120 МБ</p>
+      <p class="hero-meta">MP4 · WebM · MOV · GIF · WebP</p>
+      <p class="form-error hero-error" id="hero-error" hidden></p>
     </section>
 
-    <!-- Shown only when this browser has created links -->
-    <section class="recent-section" id="recent-section" hidden aria-labelledby="recent-heading">
-      <div class="recent-head">
-        <h2 class="recent-title" id="recent-heading">Ваши ссылки</h2>
-        <span class="recent-count" id="recent-count">0</span>
+    <!-- Result screen: rendered video + exact-width rounded gray "Скачать" button -->
+    <section class="result-view" id="result-view" hidden aria-label="Результат">
+      <div class="result-column" id="result-column">
+        <div class="result-frame" id="result-frame">
+          <canvas id="result-canvas" class="result-canvas" aria-label="Результат в потоке цифр"></canvas>
+          <span class="result-status" id="result-status" hidden>Подготовка</span>
+        </div>
+
+        <div class="glyph-inputs" id="glyph-inputs">
+          <input
+            id="text-input-1"
+            class="glyph-input"
+            type="text"
+            maxlength="40"
+            placeholder="Текст 1 (напр. Im here)"
+            aria-label="Первый текст вместо 0 и 1"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <input
+            id="text-input-2"
+            class="glyph-input"
+            type="text"
+            maxlength="40"
+            placeholder="Текст 2 (необязательно)"
+            aria-label="Второй текст для случайного чередования"
+            autocomplete="off"
+            spellcheck="false"
+          />
+        </div>
+
+        <button type="button" class="btn-download" id="btn-download">
+          <span class="btn-download-progress" id="download-progress" aria-hidden="true"></span>
+          <span class="btn-download-content">
+            <svg id="download-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            <span id="download-label">Скачать</span>
+          </span>
+        </button>
+
+        <p class="form-error result-error" id="result-error" hidden></p>
       </div>
-      <div class="recent-list" id="recent-list"></div>
     </section>
   </main>
 
@@ -148,179 +154,7 @@
         <polyline points="17 8 12 3 7 8" />
         <line x1="12" y1="3" x2="12" y2="15" />
       </svg>
-      <span>Отпустите файл для загрузки</span>
-    </div>
-  </div>
-
-  <!-- Upload / Preview / Share Link Modal -->
-  <div class="modal-backdrop" id="upload-modal" hidden role="dialog" aria-modal="true" aria-labelledby="modal-title">
-    <div class="modal-card">
-      <div class="modal-head">
-        <h2 class="modal-title" id="modal-title">Добавить файл</h2>
-        <button type="button" class="btn-ghost btn-icon-only" id="btn-close-modal" aria-label="Закрыть">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <line x1="18" y1="6" x2="6" y2="18" />
-            <line x1="6" y1="6" x2="18" y2="18" />
-          </svg>
-        </button>
-      </div>
-
-      <!-- Step 1: File picker -->
-      <div id="step-pick" class="modal-step">
-        <div class="upload-dropzone" id="upload-dropzone" tabindex="0" role="button" aria-label="Выбрать видео или GIF">
-          <span class="dropzone-icon" aria-hidden="true">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-              <polyline points="17 8 12 3 7 8" />
-              <line x1="12" y1="3" x2="12" y2="15" />
-            </svg>
-          </span>
-          <span class="dropzone-title">Перетащите видео или GIF сюда</span>
-          <span class="dropzone-sub" id="dropzone-sub">Или выберите файл с устройства</span>
-        </div>
-        <input
-          id="file-input"
-          type="file"
-          accept=".mp4,.m4v,.mov,.webm,.ogv,.gif,.webp,video/mp4,video/webm,video/quicktime,video/ogg,image/gif,image/webp"
-          hidden
-        />
-        <p class="form-error" id="pick-error" hidden></p>
-      </div>
-
-      <!-- Step 2 & 3: Live binary preview + Upload or Result link -->
-      <div id="step-media" class="modal-step" hidden>
-        <div class="preview-frame">
-          <canvas id="preview-canvas" class="preview-canvas" aria-label="Предпросмотр в потоке цифр"></canvas>
-          <span class="preview-status" id="preview-status" hidden>Подготовка предпросмотра</span>
-        </div>
-
-        <div class="file-row">
-          <div class="file-meta">
-            <span class="file-name" id="file-name"></span>
-            <span class="file-specs" id="file-specs"></span>
-          </div>
-          <button type="button" class="btn-ghost btn-sm" id="btn-reselect">Другой файл</button>
-        </div>
-
-        <!-- Upload token (only shown if server requires UPLOAD_TOKEN) -->
-        <div class="field-group" id="token-field" hidden>
-          <label class="field-label" for="upload-token-input">Токен загрузки</label>
-          <input id="upload-token-input" class="field-input mono" type="password" autocomplete="off" placeholder="Введите токен" />
-        </div>
-
-        <!-- Quick prompt if GitHub mode has no saved token yet -->
-        <div class="setup-notice" id="gh-setup-notice" hidden>
-          <span>Для загрузки файлов через GitHub укажите токен репозитория</span>
-          <button type="button" class="btn-secondary btn-sm" id="btn-open-gh-from-upload">Настроить</button>
-        </div>
-
-        <!-- Upload progress bar -->
-        <div class="progress-wrap" id="progress-wrap" hidden>
-          <div class="progress-track">
-            <div class="progress-fill" id="progress-fill"></div>
-          </div>
-          <span class="progress-label" id="progress-label">0%</span>
-        </div>
-
-        <!-- Created link output -->
-        <div class="result-wrap" id="result-wrap" hidden>
-          <label class="field-label" for="result-url">Ссылка на рендер</label>
-          <div class="result-row">
-            <input id="result-url" class="field-input mono result-input" type="text" readonly spellcheck="false" />
-            <button type="button" class="btn-primary btn-copy" id="btn-copy-link">
-              <svg id="copy-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
-                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-              </svg>
-              <span id="copy-label">Копировать</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- Optional Telegram Mini App link output -->
-        <div class="result-wrap" id="tg-result-wrap" hidden>
-          <label class="field-label" for="result-tg-url">Ссылка в Telegram Mini App</label>
-          <div class="result-row">
-            <input id="result-tg-url" class="field-input mono result-input" type="text" readonly spellcheck="false" />
-            <button type="button" class="btn-secondary btn-copy" id="btn-copy-tg-link">
-              <svg id="copy-tg-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
-                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-              </svg>
-              <span id="copy-tg-label">Копировать</span>
-            </button>
-          </div>
-        </div>
-
-        <p class="form-error" id="upload-error" hidden></p>
-
-        <!-- Actions for Preview state -->
-        <div class="modal-actions" id="actions-preview">
-          <button type="button" class="btn-secondary" id="btn-cancel-upload">Отмена</button>
-          <button type="button" class="btn-primary" id="btn-create-link">Создать ссылку</button>
-        </div>
-
-        <!-- Actions for Result state -->
-        <div class="modal-actions" id="actions-result" hidden>
-          <button type="button" class="btn-secondary" id="btn-add-another">Добавить ещё</button>
-          <a class="btn-primary" id="btn-open-result" href="#" target="_blank" rel="noopener">
-            <span>Открыть</span>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
-              <polyline points="15 3 21 3 21 9" />
-              <line x1="10" y1="14" x2="21" y2="3" />
-            </svg>
-          </a>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- GitHub + Telegram Mini App settings modal (only used in static GitHub Pages mode) -->
-  <div class="modal-backdrop" id="gh-modal" hidden role="dialog" aria-modal="true" aria-labelledby="gh-modal-title">
-    <div class="modal-card modal-sm">
-      <div class="modal-head">
-        <h2 class="modal-title" id="gh-modal-title">GitHub и Telegram</h2>
-        <button type="button" class="btn-ghost btn-icon-only" id="btn-close-gh-modal" aria-label="Закрыть">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <line x1="18" y1="6" x2="6" y2="18" />
-            <line x1="6" y1="6" x2="18" y2="18" />
-          </svg>
-        </button>
-      </div>
-
-      <p class="modal-sub">Файлы сохраняются в папку <code class="inline-code">media/</code> вашего публичного репозитория. Токен хранится только в этом браузере</p>
-
-      <form id="gh-form" class="modal-form">
-        <div class="field-group">
-          <label class="field-label" for="gh-repo-input">Репозиторий</label>
-          <input id="gh-repo-input" class="field-input mono" type="text" placeholder="username/bitloop" required spellcheck="false" />
-        </div>
-
-        <div class="field-group">
-          <label class="field-label" for="gh-branch-input">Ветка</label>
-          <input id="gh-branch-input" class="field-input mono" type="text" value="main" placeholder="main" required spellcheck="false" />
-        </div>
-
-        <div class="field-group">
-          <label class="field-label" for="gh-token-input">GitHub Token</label>
-          <input id="gh-token-input" class="field-input mono" type="password" placeholder="github_pat_..." autocomplete="off" required />
-          <span class="field-hint">Fine-grained token с доступом Contents: Read and write к этому репозиторию</span>
-        </div>
-
-        <div class="field-group">
-          <label class="field-label" for="gh-tg-input">Telegram Mini App (необязательно)</label>
-          <input id="gh-tg-input" class="field-input mono" type="text" placeholder="t.me/my_bot/app" spellcheck="false" />
-          <span class="field-hint">Если указать, после загрузки появится ссылка формата startapp</span>
-        </div>
-
-        <p class="form-error" id="gh-error" hidden></p>
-
-        <div class="modal-actions">
-          <button type="button" class="btn-ghost" id="btn-gh-clear">Сбросить</button>
-          <button type="submit" class="btn-primary">Сохранить</button>
-        </div>
-      </form>
+      <span>Отпустите файл</span>
     </div>
   </div>
 </body>
